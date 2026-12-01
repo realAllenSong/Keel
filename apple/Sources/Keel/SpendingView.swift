@@ -91,7 +91,8 @@ struct SpendingView: View {
 
     private func categorySection(_ title: String, nodes: [ExpenseNode], empty: String, currency: String) -> some View {
         let compare = periodMonth != model.currentMonth
-        let top = nodes.filter { $0.depth == 2 && (!embedded || $0.amount.value != 0) }.sorted { $0.amount.double > $1.amount.double }
+        // A $0 row only says something when there is a usual month to compare it with.
+        let top = nodes.filter { $0.depth == 2 && shows($0, compare: compare) }.sorted { $0.amount.double > $1.amount.double }
         let maxValue = max(1, top.flatMap { compare ? [$0.amount.double, $0.avg12.double] : [abs($0.amount.double)] }.max() ?? 1)
         return VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.display(21)).foregroundStyle(Theme.ink).padding(.bottom, 12)
@@ -110,8 +111,13 @@ struct SpendingView: View {
     }
 
     private func children(of n: ExpenseNode, in nodes: [ExpenseNode]) -> [ExpenseNode] {
-        nodes.filter { $0.depth == n.depth + 1 && $0.category.hasPrefix(n.category + ":") }
+        nodes.filter { $0.depth == n.depth + 1 && $0.category.hasPrefix(n.category + ":") && shows($0, compare: periodMonth != model.currentMonth) }
             .sorted { $0.amount.double > $1.amount.double }
+    }
+
+    private func shows(_ n: ExpenseNode, compare: Bool) -> Bool {
+        if n.amount.value != 0 { return true }
+        return !embedded && compare && n.avg12.value != 0
     }
 }
 

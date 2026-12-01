@@ -1214,7 +1214,11 @@ def test_simplefin_claims_once_then_books_bank_card_and_brokerage(
     assert lines(conn, "Assets:Brokerco:Brokerage-5555") == []
 
     first = dict(seen[1].url.params)
-    assert first["version"] == "2" and int(first["start-date"]) < _epoch("2026-10-01")
+    # The first sync asks for the Bridge's ~60 days of history, counted from the real today.
+    first_start = dt.date.today() - dt.timedelta(days=60)
+    assert first["version"] == "2" and int(first["start-date"]) == int(
+        dt.datetime.combine(first_start, dt.time()).timestamp()
+    )
     again = run_sync(
         conn, SimpleFin(), client_factory=_sfin(doc, seen, claims), now=NOW + dt.timedelta(days=1)
     )

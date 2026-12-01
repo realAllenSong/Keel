@@ -4,6 +4,7 @@ triggered it and a transactions filter so the UI can link straight to the eviden
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from pf.reports.common import (
     month_end,
 )
 from pf.reports.common import month_start as m_start
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -172,7 +175,8 @@ def subscriptions(conn: Connection, month: str) -> list[Insight]:
         if prev_month in months and months[month] != months[prev_month]:
             prev, now = months[prev_month], months[month]
             stable_before = len({a for m, a in series if m < month}) == 1
-            if stable_before and abs(now - prev) / prev < 0.5:
+            # A month whose charge and refund cancel out (or a net refund) is not a price.
+            if prev > 0 and now > 0 and stable_before and abs(now - prev) / prev < 0.5:
                 out.append(
                     Insight(
                         "price_change",
@@ -368,11 +372,20 @@ def insights(conn: Connection, month: str, a: Assumptions | None = None) -> list
     fx = Fx(conn, a.base_currency)
     flows = cashflow(conn, add_months(month, -12), month, fx)
     found: list[Insight] = []
-    found += data_health(conn, month)
-    found += networth_change(conn, month, flows, fx)
-    found += category_spikes(flows, month)
-    found += subscriptions(conn, month)
-    found += large_one_offs(conn, month, fx)
-    found += savings_trend(flows, month)
-    found += idle_cash(conn, month, flows, a, fx)
+    # Each finding is optional: one that fails on odd data is logged and left out, so the month
+    # report still opens instead of the whole page failing.
+    checks = (
+        lambda: data_health(conn, month),
+        lambda: networth_change(conn, month, flows, fx),
+        lambda: category_spikes(flows, month),
+        lambda: subscriptions(conn, month),
+        lambda: large_one_offs(conn, month, fx),
+        lambda: savings_trend(flows, month),
+        lambda: idle_cash(conn, month, flows, a, fx),
+    )
+    for check in checks:
+        try:
+            found += check()
+        except Exception:
+            log.exception("insight failed for %s", month)
     return sorted(found, key=lambda i: SEVERITY[i.severity])
