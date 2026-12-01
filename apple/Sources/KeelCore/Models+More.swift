@@ -300,6 +300,24 @@ public struct MarketModel: Codable, Sendable, Equatable {
     public var windowEnd: String?
     public var block: Int?
     public var df: Double?
+    /// Compound annual real growth you plan on, per block (Student-t only), and its volatility.
+    public var growth: [String: Double]?
+    public var vol: [String: Double]?
+}
+
+/// How you invest, as a planning assumption: the rate you plan on (after tax, real, compound)
+/// and how much it swings. Shown beside the market's own history, never instead of it.
+public struct InvestingPlan: Codable, Sendable, Equatable {
+    public var label: String
+    public var growth: Double  // e.g. 0.125
+    public var vol: Double  // annual, e.g. 0.20
+    public var note: String?
+    public init(label: String, growth: Double, vol: Double, note: String? = nil) {
+        self.label = label
+        self.growth = growth
+        self.vol = vol
+        self.note = note
+    }
 }
 
 /// What the planning screen edits: the scenario and the market model (persisted on this Mac).
@@ -311,6 +329,17 @@ public struct PlanState: Codable, Sendable, Equatable {
     public var employmentComparison: EmploymentComparisonSettings?
     /// What you are saving towards (today's dollars). Kept on this Mac; the engine never sees it.
     public var goals: [PlanGoal]?
+    /// Your own way of investing; nil = only the market's history.
+    public var investing: InvestingPlan?
+    /// The same plan with the money invested your way: one Student-t block at your rate.
+    public var withInvesting: PlanState? {
+        guard let i = investing else { return nil }
+        var s = self
+        s.scenario.weights = ["stocks": 1, "bonds": 0, "cash": 0]
+        s.model = MarketModel(kind: "student_t", windowStart: model.windowStart ?? "1928-01", df: 5,
+                              growth: ["stocks": i.growth], vol: ["stocks": i.vol])
+        return s
+    }
     public var projectionReady: Bool { cashflowReviewed != false && (!scenario.hasRetirementAccount || retirementReviewed == true) }
     public init(scenario: Scenario, model: MarketModel) {
         self.scenario = scenario

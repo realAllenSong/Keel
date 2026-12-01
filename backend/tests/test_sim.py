@@ -607,3 +607,22 @@ def test_phase_overrides_retirement_draw_and_later_phase_wins() -> None:
         ],
     )
     assert [x["flow"] for x in cash_bridge(s, 5)] == [500, 500, -100, -100, -2000]
+
+
+def test_expected_return_follows_an_overridden_mean() -> None:
+    """A Student-t with its own stock mean reports that mean, not the history window's."""
+    s = Scenario(initial=100_000, weights={"stocks": 1.0, "bonds": 0.0, "cash": 0.0},
+                 annual_income=0, annual_spending=0, work_years=0, horizon_years=5)  # fmt: skip
+    m = ReturnModel(kind="student_t", mean={"stocks": 0.145}, vol={"stocks": 0.20})
+    r = simulate(s, m, noisy_history(), paths=500, seed=1)
+    assert r.expected_return == pytest.approx(0.145, abs=0.005)
+
+
+def test_a_planned_growth_rate_compounds_at_that_rate() -> None:
+    """growth is a CAGR: with 20% volatility the median path grows at about that rate."""
+    s = Scenario(initial=100_000, weights={"stocks": 1.0, "bonds": 0.0, "cash": 0.0},
+                 annual_income=0, annual_spending=0, work_years=0, horizon_years=30, fee=0.0)  # fmt: skip
+    m = ReturnModel(kind="student_t", growth={"stocks": 0.125}, vol={"stocks": 0.20})
+    r = simulate(s, m, noisy_history(), paths=4000, seed=3)
+    median_cagr = (r.percentiles["p50"][30] / 100_000) ** (1 / 30) - 1
+    assert median_cagr == pytest.approx(0.125, abs=0.006)

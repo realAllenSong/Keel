@@ -33,6 +33,9 @@ class ReturnModel:
     # Optional overrides (annual, REAL): {"stocks": 0.05, ...}
     mean: dict[str, float] | None = None
     vol: dict[str, float] | None = None
+    # Compound annual REAL growth you plan on (a CAGR, e.g. 0.125): converted to the mean that,
+    # with this block's volatility, grows at that rate - mean = (1 + g) * exp(vol^2 / 2) - 1.
+    growth: dict[str, float] | None = None
     shift: float = 0.0  # added to every block's annual real return (sensitivity analysis)
     replay_start: str | None = None
 
@@ -60,6 +63,20 @@ class Generator:
                 mu = np.array(
                     [
                         (1 + model.mean.get(b, _ann(mu[i]))) ** (1 / 12) - 1
+                        for i, b in enumerate(BLOCKS)
+                    ]
+                )
+            if model.growth:
+                ann_vol = [
+                    (model.vol or {}).get(b, float(np.sqrt(cov[i, i] * 12)))
+                    for i, b in enumerate(BLOCKS)
+                ]
+                mu = np.array(
+                    [
+                        (1 + (1 + model.growth[b]) * np.exp(ann_vol[i] ** 2 / 2) - 1) ** (1 / 12)
+                        - 1
+                        if b in model.growth
+                        else mu[i]
                         for i, b in enumerate(BLOCKS)
                     ]
                 )

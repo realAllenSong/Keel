@@ -626,6 +626,9 @@ def plan() -> dict[str, Any]:
     )
     p50 = sim["percentiles"].get("p50") or []
     sc = state["scenario"]
+    mine = _invested_your_way(state)
+    goals = [g for g in state.get("goals") or [] if (g.get("amount") or 0) > 0]
+    target = max(goals, key=lambda g: g["amount"]) if goals else None
     return {
         "source": "saved plan" if saved else "ledger defaults",
         "assumptions": {
@@ -653,7 +656,49 @@ def plan() -> dict[str, Any]:
             if t and t != float("inf")
         ],
         "money_lasts_probability": round(sim["success"], 3),
+        # By the market's history above; invested your way (the app's 投资方式) below, if set.
+        "your_way": mine
+        and {
+            "label": state["investing"].get("label"),
+            "growth_after_tax": state["investing"].get("growth"),
+            "volatility": state["investing"].get("vol"),
+            "net_worth_median": {
+                f"{y}y": round(mine["percentiles"]["p50"][y])
+                for y in (1, 3, 5, 10, 20)
+                if len(mine["percentiles"]["p50"]) > y
+            },
+        },
+        "target": target
+        and {
+            "label": target.get("label"),
+            "amount": target["amount"],
+            "years_median": {
+                "market": _years_to(sim, target["amount"]),
+                **({"your_way": _years_to(mine, target["amount"])} if mine else {}),
+            },
+        },
     }
+
+
+def _invested_your_way(state: dict[str, Any]) -> dict[str, Any] | None:
+    inv = state.get("investing")
+    if not inv:
+        return None
+    scenario = {**state["scenario"], "weights": {"stocks": 1, "bonds": 0, "cash": 0}}
+    model = {
+        "kind": "student_t",
+        "window_start": state["model"].get("window_start") or "1928-01",
+        "df": 5,
+        "growth": {"stocks": inv["growth"]},
+        "vol": {"stocks": inv["vol"]},
+    }
+    return _call(
+        "POST", "/sim/run", json={"scenario": scenario, "model": model, "paths": 4000, "seed": 7}
+    )
+
+
+def _years_to(sim: dict[str, Any], amount: float) -> int | None:
+    return next((y for y, v in enumerate(sim["percentiles"]["p50"]) if v >= amount), None)
 
 
 def _saved_plan() -> dict[str, Any] | None:
@@ -677,11 +722,9 @@ def _saved_plan() -> dict[str, Any] | None:
         return [snake(x) for x in o] if isinstance(o, list) else o
 
     s = snake(state)
-    return (
-        {"scenario": s["scenario"], "model": s["model"]}
-        if "scenario" in s and "model" in s
-        else None
-    )
+    if "scenario" not in s or "model" not in s:
+        return None
+    return {k: s[k] for k in ("scenario", "model", "investing", "goals") if s.get(k) is not None}
 
 
 # ---------------------------------------------------------------- changing

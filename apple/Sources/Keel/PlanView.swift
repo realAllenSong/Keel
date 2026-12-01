@@ -25,6 +25,7 @@ final class PlanStore {
     var state: PlanState?
     // The last results, kept while you visit other places.
     var sim: SimOut?
+    var mine: SimOut?  // the same plan invested your way (PlanState.investing), when you have one
     var drawdown: SimOut?
     var retire: RetirementOut?
     var runs = 0  // bumps when new results land, so the lazily loaded retirement year refreshes
@@ -78,32 +79,28 @@ private struct PlanWorkspace: View {
     @State private var store = PlanStore.shared
     @State private var computing = false
     @State private var drill = false
-    @State private var risk = false
-    @State private var investing = false
+
+    @State private var basis: PlanBasis = .mine
 
     var body: some View {
-        Page {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("规划 · 截至 {d}", ["d": Format.day(model.today)]).uppercased()).font(.ui(10.5)).tracking(1.4).foregroundStyle(Theme.muted)
-                    Text(L("接下来会怎样")).font(.display(32)).foregroundStyle(Theme.ink)
+        Page(width: 1232) {
+            VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("规划 · 截至 {d}", ["d": Format.day(model.today)])).font(.ui(12)).foregroundStyle(Theme.muted)
+                    if let state = store.state, state.projectionReady {
+                        PlanHeadline(bridge: store.bridge, mine: store.mine, market: store.sim, investing: state.investing, target: target(state))
+                    } else {
+                        Text(L("接下来会怎样")).font(.serif(32)).foregroundStyle(Theme.ink)
+                    }
                 }
                 if let state = store.state {
                     if state.projectionReady {
-                        PlanKPIs(numbers: store.bridge.map(PlanNumbers.init), sim: store.sim)
-                            .opacity(stale && store.sim != nil ? 0.6 : 1)
-                    }
-                    HStack(alignment: .top, spacing: 24) {
-                        Group {
-                            if state.projectionReady { answers(state) } else { gate(state) }
+                        overview(state)
+                    } else {
+                        HStack(alignment: .top, spacing: 24) {
+                            gate(state).frame(maxWidth: .infinity, alignment: .topLeading)
+                            PlanInspector(store: store, state: state).frame(width: 380)
                         }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        PlanInspector(store: store, state: state).frame(width: 330)
-                    }
-                    GoalsSection()
-                    HStack(spacing: 16) {
-                        ToolLink(title: L("回测：定投 vs 等跌了再买")) { model.planTool = .backtest }
-                        ToolLink(title: L("买房 / 租房 / 贷款计算器")) { model.planTool = .housing }
                     }
                 } else if let error = store.error {
                     ErrorLine(message: L("暂时读不到账本：{e}", ["e": error]))
@@ -112,10 +109,101 @@ private struct PlanWorkspace: View {
                 }
             }
         }
-        .task { if let api = model.api, store.state == nil { await store.load(api) } }
+        // Read the plan again each time the page opens: an edit made elsewhere shows at once.
+        .task { if let api = model.api { await store.load(api) } }
         .task(id: store.state) { await run() }
         .sheet(isPresented: $drill) {
             if let bridge = store.bridge { BridgeTableSheet(bridge: bridge, phases: store.state?.scenario.phases ?? []) }
+        }
+    }
+
+    /// The figure you are heading for: your largest goal, else financial independence.
+    private func target(_ state: PlanState) -> PlanTarget? {
+        if let g = (state.goals ?? []).filter({ $0.amount > 0 }).max(by: { $0.amount < $1.amount }) {
+            let name = g.label.isEmpty ? L("目标") : g.label
+            return PlanTarget(label: name, short: name.split(whereSeparator: { "（(：:".contains($0) }).first.map(String.init) ?? name, amount: g.amount)
+        }
+        if let s = store.sim, s.lighthouseTargets.count > 2, s.lighthouseTargets[2] > 0 {
+            return PlanTarget(label: L("资产够按提款率覆盖退休开销"), short: L("财务自由"), amount: s.lighthouseTargets[2])
+        }
+        return nil
+    }
+
+    private func sectionTitle(_ n: Int, _ title: String, aside: String? = nil) -> some View {
+        HStack(alignment: .lastTextBaseline) {
+            SectionTitle(number: n, title: title)
+            Spacer()
+            if let aside { Text(aside).font(.ui(12)).foregroundStyle(Theme.muted) }
+        }
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder private func overview(_ state: PlanState) -> some View {
+        if let error = store.simError { ErrorLine(message: L("暂时算不出来：{e}", ["e": error])) }
+        // 01 cash, full width
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(1, L("接下来 24 个月的现金"), aside: store.bridge.flatMap { b in
+                b.window(24).low.map { L("今天 {a} · 最低 {b}（{m}）", ["a": planUSD(b.start), "b": planUSD($0.balance), "m": PlanText.month($0.month)]) }
+            })
+            if let bridge = store.bridge {
+                CashLine(bridge: bridge, phases: state.scenario.phases ?? [], events: state.scenario.events ?? [])
+                HStack {
+                    Text(L("美元现金（扣掉信用卡欠款）按你写下的阶段和大事逐月推算，不含投资涨跌；人民币存款不计在内。"))
+                        .font(.ui(11.5)).foregroundStyle(Theme.muted)
+                    Spacer()
+                    LinkButton(title: L("逐月看"), arrow: true) { drill = true }
+                }
+            } else { Computing().frame(height: 260) }
+        }
+        .flatSection()
+        .opacity(stale && store.bridge != nil ? 0.6 : 1)
+        // 02 long run | 03 target + 04 assumptions
+        HStack(alignment: .top, spacing: 40) {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle(2, L("长期：可投资资产会怎样"))
+                LongRun(mine: store.mine, market: store.sim, investing: state.investing, basis: $basis)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .flatSection()
+            VStack(alignment: .leading, spacing: 30) {
+                if let t = target(state) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionTitle(3, L("离目标还有多远"))
+                        TargetBlock(target: t, mine: store.mine, market: store.sim, investing: state.investing)
+                    }
+                    .flatSection()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle(4, L("你的假设"), aside: L("点开就能改"))
+                    PlanInspector(store: store, state: state)
+                }
+                .flatSection()
+            }
+            .frame(width: 440, alignment: .topLeading)
+        }
+        .opacity(stale && store.sim != nil ? 0.6 : 1)
+        .animation(.easeOut(duration: 0.2).delay(0.3), value: stale)
+        // Secondary work: quiet rows that open.
+        VStack(alignment: .leading, spacing: 0) {
+            Hairline(color: Theme.border.opacity(0.7))
+            QuietRow(title: L("市场风险"), summary: L("模拟路径、资金不足与回撤")) {
+                riskDetail(state).task(id: store.runs) { await loadRetirement() }
+            }
+            QuietRow(title: L("配置、灯塔与敏感度"), summary: L("大盘历史下的股票 / 债券比例")) {
+                VStack(alignment: .leading, spacing: 20) {
+                    AllocationCard(store: store, state: state)
+                    LighthouseCard(sim: store.sim)
+                    SensitivityCard(state: state)
+                }
+            }
+            QuietRow(title: L("和另一个方案比"), summary: L("存下来的方案，比如住新泽西、奖金晚一年")) {
+                CompareQuestion(store: store, state: state, numbers: store.bridge.map(PlanNumbers.init))
+            }
+            QuietRow(title: L("存钱目标"), summary: L("按最近的存钱速度，什么时候到")) { GoalsSection() }
+        }
+        HStack(spacing: 24) {
+            LinkButton(title: L("回测：定投 vs 等跌了再买"), arrow: true) { model.planTool = .backtest }
+            LinkButton(title: L("买房 / 租房 / 贷款计算器"), arrow: true) { model.planTool = .housing }
         }
     }
 
@@ -162,47 +250,6 @@ private struct PlanWorkspace: View {
         }
     }
 
-    private func answers(_ state: PlanState) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            if let error = store.simError {
-                ErrorLine(message: L("暂时算不出来：{e}", ["e": error]))
-            }
-            if let bridge = store.bridge {
-                CashQuestion(bridge: bridge, numbers: PlanNumbers(bridge), stages: Set((state.scenario.phases ?? []).map(\.label))) { drill = true }
-            } else {
-                Card(title: L("接下来 24 个月，美元够不够用？")) { Computing() }
-            }
-            if let sim = store.sim {
-                MilestoneQuestion(sim: sim)
-                GoalsQuestion(sim: sim, goals: state.goals ?? [])
-            } else {
-                Card(title: L("1 年、3 年、5 年后有多少？")) { Computing() }
-            }
-            CompareQuestion(store: store, state: state, numbers: store.bridge.map(PlanNumbers.init))
-            VStack(alignment: .leading, spacing: 0) {
-                Hairline()
-                DisclosureRow(title: L("市场风险：模拟路径、资金不足与回撤"), open: $risk).padding(.vertical, 6)
-                if risk {
-                    riskDetail(state).padding(.bottom, 16)
-                        .task(id: store.runs) { await loadRetirement() }
-                }
-                Hairline()
-                DisclosureRow(title: L("投资配置、灯塔与敏感度"), open: $investing).padding(.vertical, 6)
-                if investing {
-                    VStack(alignment: .leading, spacing: 20) {
-                        AllocationCard(store: store, state: state)
-                        LighthouseCard(sim: store.sim)
-                        SensitivityCard(state: state)
-                    }
-                    .padding(.bottom, 16)
-                }
-                Hairline()
-            }
-        }
-        .opacity(stale && store.sim != nil ? 0.6 : 1)
-        .animation(.easeOut(duration: 0.2).delay(0.3), value: stale)
-    }
-
     private func riskDetail(_ state: PlanState) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             Headline(sim: store.sim, retire: store.retire, stale: stale, error: nil, workYears: Int(state.scenario.workYears))
@@ -235,9 +282,11 @@ private struct PlanWorkspace: View {
             async let dd = api.simulate(state, horizon: 10)
             async let rp = api.replays(state)
             async let br = api.bridge(state, months: 120)
+            async let yours: SimOut? = { if let mine = state.withInvesting { return try? await api.simulate(mine) } else { return nil } }()
             // The cash answer is instant and comes first; the simulation fills in behind it.
             store.bridge = try? await br
             store.sim = try await main
+            store.mine = await yours
             store.simError = nil
             store.drawdown = try? await dd
             store.replays = try? await rp

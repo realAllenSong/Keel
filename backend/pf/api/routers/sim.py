@@ -113,6 +113,7 @@ class ModelIn(BaseModel):
     df: float = Field(default=5.0, gt=2.0)
     mean: dict[str, float] | None = None
     vol: dict[str, float] | None = None
+    growth: dict[str, float] | None = None  # compound annual real growth you plan on (student_t)
 
     def to_engine(self) -> ReturnModel:
         return ReturnModel(**self.model_dump())

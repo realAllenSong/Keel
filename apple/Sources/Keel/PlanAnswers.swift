@@ -470,27 +470,24 @@ struct PlanInspector: View {
     private func up(_ change: (inout Scenario) -> Void) { store.update { change(&$0.scenario) } }
 
     var body: some View {
+        let phases = s.phases ?? [], events = s.events ?? [], goals = state.goals ?? []
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(L("你的假设")).font(.display(17, .medium)).foregroundStyle(Theme.ink)
-                Spacer()
-                Text(L("改这里，左边立刻重算")).font(.ui(11)).foregroundStyle(Theme.muted)
+            QuietRow(title: L("起点"), summary: L("可投资 {x}", ["x": compactUSD(s.initial)])) { start }
+            QuietRow(title: L("人生阶段"), summary: phases.isEmpty ? L("还没有") : L("{n} 段，到 {m}", ["n": phases.count, "m": phases.last?.end ?? ""])) { stagesList }
+            QuietRow(title: L("有日期的大事"), summary: events.isEmpty ? L("还没有") : L("{n} 件", ["n": events.count]) + " · " + events.prefix(3).compactMap(\.label).joined(separator: L("、"))) { eventsList }
+            QuietRow(title: phases.last.map { L("{m} 以后", ["m": PlanText.month(PlanForm.nextMonth($0.end))]) } ?? L("长期"),
+                     summary: L("税后 {i}/年 · 花 {e}/年 · 每年实际涨 {g}", ["i": compactUSD(s.annualIncome), "e": compactUSD(s.annualSpending), "g": Format.percent(s.incomeGrowth ?? 0)])) {
+                PlanForm(store: store, state: state, embedded: true)
             }
-            start
-            stagesList
-            eventsList
-            goalsList
-            Hairline().padding(.vertical, 16)
-            DisclosureRow(title: L("长期收支、投资与更多假设"), open: $more)
-            if more { PlanForm(store: store, state: state, embedded: true).padding(.top, 8) }
+            QuietRow(title: L("投资方式"), summary: state.investing.map { "\($0.label) · " + L("税后约 {g}", ["g": Format.percent($0.growth, digits: 1)]) + ($0.note.map { " · " + $0 } ?? "") } ?? L("按大盘历史")) {
+                InvestingEditor(plan: state.investing) { p in store.update { $0.investing = p } }
+            }
+            QuietRow(title: L("目标"), summary: goals.isEmpty ? L("财务自由自动算") : goals.map { $0.label.isEmpty ? compactUSD($0.amount) : $0.label }.joined(separator: L("、"))) { goalsList }
         }
-        .padding(16)
-        .surface()
     }
 
     private var stagesList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            section(L("阶段 · 每月"))
             ForEach(Array((s.phases ?? []).enumerated()), id: \.offset) { i, p in
                 row(open: openStage == i, toggle: { openStage = openStage == i ? nil : i; openEvent = nil },
                     dot: Theme.series[(i + 1) % Theme.series.count], title: p.label,
@@ -519,7 +516,6 @@ struct PlanInspector: View {
 
     private var eventsList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            section(L("大事 · 一次性"))
             ForEach(Array((s.events ?? []).enumerated()), id: \.offset) { i, e in
                 row(open: openEvent == i, toggle: { openEvent = openEvent == i ? nil : i; openStage = nil },
                     dot: nil, title: (e.label ?? "").isEmpty ? L("事件") : e.label!,
@@ -545,7 +541,6 @@ struct PlanInspector: View {
 
     private var goalsList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            section(L("目标 · 今天的美元"))
             ForEach(Array((state.goals ?? []).enumerated()), id: \.offset) { i, g in
                 HStack(spacing: 8) {
                     TextInput(text: g.label) { v in store.update { st in if i < (st.goals ?? []).count { st.goals![i].label = v } } }
@@ -571,7 +566,6 @@ struct PlanInspector: View {
     private var start: some View {
         let ledger = store.defaults?.facts?.investable
         return VStack(alignment: .leading, spacing: 6) {
-            section(L("起点"))
             HStack {
                 Text(L("可投资资产")).font(.ui(12.5)).foregroundStyle(Theme.ink)
                 Spacer()
@@ -583,9 +577,6 @@ struct PlanInspector: View {
         }
     }
 
-    private func section(_ title: String) -> some View {
-        Text(title.uppercased()).font(.ui(10.5)).tracking(1.4).foregroundStyle(Theme.muted).padding(.top, 18).padding(.bottom, 4)
-    }
 
     private func net(_ v: Double) -> String { (v > 0 ? "+" : v < 0 ? "−" : "") + compactUSD(abs(v)) }
 

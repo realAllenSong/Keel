@@ -177,8 +177,10 @@ def cash_bridge(s: Scenario, months: int) -> list[dict[str, float | bool]]:
 
 
 def model_expected_return(gen: Generator, w: np.ndarray) -> float:
-    """Annual real expected return of the allocation under the model's history window."""
-    mean_m = gen.hist.mean(axis=0) @ w + gen.monthly_shift
+    """Annual real expected return of the allocation: the model's own mean when it has one (a
+    Student-t with overridden means), else the history window's."""
+    mu = getattr(gen, "mu", None)
+    mean_m = (mu if mu is not None else gen.hist.mean(axis=0)) @ w + gen.monthly_shift
     return float((1 + mean_m) ** 12 - 1)
 
 
