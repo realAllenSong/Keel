@@ -677,8 +677,9 @@ extension API {
     public func deleteGoal(_ id: Int) async throws -> [Goal] { try await delete("api/goals/\(id)") }
 
     // Tags: a second way to group lines, across categories (a trip, a move).
-    public func tagTotals(currency: String = "USD") async throws -> [TagTotal] {
-        try await get("api/tags", ["currency": currency])
+    /// start / end (yyyy-MM-dd, both included) limit the totals to a period; nil = all time.
+    public func tagTotals(currency: String = "USD", start: String? = nil, end: String? = nil) async throws -> [TagTotal] {
+        try await get("api/tags", ["currency": currency, "start": start, "end": end])
     }
     /// Every line of this line's merchant gets the tag, now and on later imports.
     public func addTagRule(likeTxn txn: Int, tag: String) async throws {

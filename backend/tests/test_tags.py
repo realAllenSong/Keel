@@ -129,3 +129,24 @@ def test_tag_rule_tags_what_is_there_and_what_comes_later(conn: Connection, tmp_
     tags.delete_rule(conn, rule.id)
     import_file(conn, card("c.csv", "2026-12-02,OPENAI *CHATGPT,-20.00\n"))
     assert tags.summary(conn)[0].count == 2  # no longer tagging; earlier tags stay
+
+
+def test_tag_totals_can_be_limited_to_a_period(conn: Connection) -> None:
+    for f in sorted(DEMO.glob("*")):
+        import_file(conn, f)
+    rows = conn.execute(
+        text("SELECT t.id, t.date FROM transactions t JOIN postings p ON p.txn_id = t.id"
+             " JOIN accounts a ON a.id = p.account_id WHERE a.type = 'Expenses' AND t.kind = 'normal'"
+             " GROUP BY t.id ORDER BY t.date")
+    ).all()  # fmt: skip
+    first, last = rows[0], rows[-1]
+    assert first.date < last.date
+    tags.add(conn, [first.id, last.id], "trip")
+    everything = next(t for t in tags.summary(conn) if t.tag == "trip")
+    assert everything.count == 2
+    early = next(t for t in tags.summary(conn, start=first.date, end=first.date) if t.tag == "trip")
+    assert early.count == 1 and early.first == early.last == first.date
+    assert Decimal(early.spent) < Decimal(everything.spent)
+    assert not [
+        t for t in tags.summary(conn, start="1900-01-01", end="1900-12-31") if t.tag == "trip"
+    ]

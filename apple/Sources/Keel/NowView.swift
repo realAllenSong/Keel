@@ -234,6 +234,7 @@ struct NowView: View {
             .filter { $0.category.split(separator: ":").count == 2 && $0.total.double > 0.5 }
             .sorted { $0.total.double > $1.total.double }
         let maxValue = max(rows.first?.total.double ?? 1, 1)
+        let sum = rows.reduce(0) { $0 + $1.total.double }
         VStack(alignment: .leading, spacing: 0) {
             SectionTitle(number: 2, title: L("支出分类")).padding(.bottom, 14)
             ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -246,7 +247,12 @@ struct NowView: View {
                             Text(Format.segment(String(row.category.split(separator: ":").last ?? "")))
                                 .font(.ui(14)).foregroundStyle(Theme.ink)
                             Spacer()
+                            if sum > 0 {
+                                Text(Format.percent(row.total.double / sum)).font(.mono(12)).foregroundStyle(Theme.muted)
+                                    .frame(width: 40, alignment: .trailing)
+                            }
                             Text(m0(row.total, currency: shown)).font(.mono(13.5)).foregroundStyle(Theme.ink)
+                                .frame(minWidth: 72, alignment: .trailing)
                         }
                         GeometryReader { g in
                             ZStack(alignment: .leading) {

@@ -519,9 +519,15 @@ class TagTotalOut(BaseModel):
 
 
 @router.get("/tags", response_model=list[TagTotalOut])
-def list_tags(conn: Conn, currency: ReportCurrency = "USD") -> list[TagTotalOut]:
-    """Every tag with what was spent and received under it."""
-    return [TagTotalOut(**t.__dict__) for t in tags.summary(conn, currency)]
+def list_tags(
+    conn: Conn,
+    currency: ReportCurrency = "USD",
+    start: dt.date | None = None,
+    end: dt.date | None = None,
+) -> list[TagTotalOut]:
+    """Every tag with what was spent and received under it, optionally within a period."""
+    period = (start.isoformat() if start else None, end.isoformat() if end else None)
+    return [TagTotalOut(**t.__dict__) for t in tags.summary(conn, currency, *period)]
 
 
 class TagRuleIn(BaseModel):

@@ -58,6 +58,11 @@ struct AnnualView: View {
                         monthlyTable(r.flow).frame(maxWidth: .infinity, alignment: .topLeading).flatSection()
                         MonthlyAssets(month: end)
                     }
+                    if missing.isEmpty {
+                        YearSpending(flow: r.flow, currency: shown, start: start + "-01", through: through,
+                                     open: { yearDetail(category: $0) })
+                            .flatSection()
+                    }
                 } else if let error = data.error {
                     ErrorLine(message: error)
                 } else { Skeleton() }
@@ -193,6 +198,84 @@ struct AnnualView: View {
         Button(money(value.value, complete: complete)) { model.transactionDetail = TransactionDetail(month: month, category: category, cashflowOnly: true, through: ReportingPeriod.end(of: month, through: model.today), currency: shown) }
             .buttonStyle(.plain).font(.mono(12)).foregroundStyle(Theme.ink)
             .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Where the year's money went: each category's share of spending, and each tag's (a trip, the
+/// relationship) across categories. One quiet list, no chart.
+private struct YearSpending: View {
+    @Environment(AppModel.self) private var model
+    let flow: CashflowTable
+    let currency: String
+    let start: String
+    let through: String
+    let open: (String) -> Void
+    @State private var tags: [TagTotal] = []
+
+    private var rows: [CashflowRow] {
+        flow.expenses
+            .filter { $0.category.split(separator: ":").count == 2 && $0.total.double > 0.5 }
+            .sorted { $0.total.double > $1.total.double }
+    }
+
+    var body: some View {
+        let rows = rows
+        let total = flow.totals.expenses
+        let sum = NSDecimalNumber(decimal: total).doubleValue
+        let top = rows.first?.total.double ?? 1
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L("钱花在哪")).font(.display(21)).foregroundStyle(Theme.ink).padding(.bottom, 6)
+            Text(L("今年支出 {t}，按类别：", ["t": Format.money(total, currency: currency, digits: 0)]))
+                .font(.ui(13)).foregroundStyle(Theme.muted).padding(.bottom, 14)
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                Rectangle().fill(i == 0 ? Theme.ink : Theme.border).frame(height: 1)
+                Button { open(row.category) } label: {
+                    HStack(spacing: 16) {
+                        Text(Format.segment(String(row.category.split(separator: ":").last ?? "")))
+                            .font(.ui(14)).foregroundStyle(Theme.ink).frame(width: 120, alignment: .leading)
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Theme.fill)
+                                Capsule().fill(i == 0 ? Theme.signal : Theme.ink)
+                                    .frame(width: max(3, g.size.width * row.total.double / max(top, 1)))
+                            }
+                        }
+                        .frame(height: 4)
+                        Text(sum > 0 ? Format.percent(row.total.double / sum) : "—")
+                            .font(.mono(12.5)).foregroundStyle(Theme.muted).frame(width: 48, alignment: .trailing)
+                        Text(Format.money(row.total, currency: currency, digits: 0))
+                            .font(.mono(13.5)).foregroundStyle(Theme.ink).frame(width: 96, alignment: .trailing)
+                    }
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointingHandCursor()
+            }
+            if !rows.isEmpty { Rectangle().fill(Theme.ink).frame(height: 1) }
+            let spentTags = tags.filter { $0.spent.double > 0.5 }
+            if !spentTags.isEmpty {
+                Text(L("按标签（跨类别合计）：")).font(.ui(13)).foregroundStyle(Theme.muted).padding(.top, 22).padding(.bottom, 10)
+                ForEach(spentTags) { t in
+                    HStack(spacing: 16) {
+                        Text(t.tag).font(.ui(14)).foregroundStyle(Theme.ink)
+                        Text(L("{n} 笔", ["n": t.count])).font(.ui(12)).foregroundStyle(Theme.muted)
+                        Spacer()
+                        Text(sum > 0 ? L("占支出 {p}", ["p": Format.percent(t.spent.double / sum)]) : "—")
+                            .font(.mono(12.5)).foregroundStyle(Theme.muted)
+                        Text(Format.money(t.spent, currency: currency, digits: 0))
+                            .font(.mono(13.5)).foregroundStyle(Theme.ink).frame(width: 96, alignment: .trailing)
+                    }
+                    .padding(.vertical, 8)
+                    Hairline(color: Theme.border.opacity(0.6))
+                }
+            }
+            Text(L("点类别看每笔。给交易加标签（如一次旅行、恋爱），这里会跨类别合计。"))
+                .font(.ui(11.5)).foregroundStyle(Theme.muted).padding(.top, 14)
+        }
+        .task(id: "\(model.revision)|\(start)|\(through)|\(currency)") {
+            tags = (try? await model.api?.tagTotals(currency: currency, start: start, end: through)) ?? []
+        }
     }
 }
 

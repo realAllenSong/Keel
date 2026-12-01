@@ -124,10 +124,14 @@ class TagTotal:
     last: str
 
 
-def summary(conn: Connection, currency: str = "USD") -> list[TagTotal]:
-    """Every tag with what was spent and received under it, newest tag first."""
+def summary(
+    conn: Connection, currency: str = "USD", start: str | None = None, end: str | None = None
+) -> list[TagTotal]:
+    """Every tag with what was spent and received under it, newest tag first; with start / end
+    (YYYY-MM-DD, both included) only the lines in that period count."""
     fx = Fx(conn, currency)
     out = []
+    period = {"start": start or "0000-01-01", "end": end or "9999-12-31"}
     for (tag,) in conn.execute(text("SELECT DISTINCT tag FROM line_tags ORDER BY tag")).all():
         rows = conn.execute(
             text(
@@ -135,12 +139,17 @@ def summary(conn: Connection, currency: str = "USD") -> list[TagTotal]:
                 SELECT vp.txn_id, vp.date, vp.account_type, vp.amount, vp.commodity
                 FROM v_postings vp WHERE vp.txn_id IN ({TAGGED})
                   AND vp.account_type IN ('Expenses', 'Income')
+                  AND vp.date BETWEEN :start AND :end
                 """
             ),
-            {"tag": tag},
+            {"tag": tag, **period},
         ).all()
         ids = conn.execute(
-            text(f"SELECT id, date FROM transactions WHERE id IN ({TAGGED})"), {"tag": tag}
+            text(
+                f"SELECT id, date FROM transactions WHERE id IN ({TAGGED})"
+                " AND date BETWEEN :start AND :end"
+            ),
+            {"tag": tag, **period},
         ).all()
         if not ids:
             continue  # the lines it was on are gone
