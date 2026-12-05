@@ -640,6 +640,7 @@ def plan() -> dict[str, Any]:
         },
         "cash_24_months": {
             "start": round(bridge["start"]),
+            "of_which_brokerage_cash": round(bridge.get("brokerage_cash") or 0),
             "lowest": round(bridge["low"]),
             "lowest_month": bridge["low_month"],
             "first_month_below_zero": bridge["short_month"],

@@ -473,8 +473,37 @@ def test_cash_bridge_uses_usd_cash_minus_cards_and_calendar_months(env: Path) ->
         b = c.post("/api/sim/bridge", json={"scenario": sc, "months": 5}).json()
         assert b["cash"] == 10000 and b["cards"] == 2000 and b["start"] == 8000
         assert [r["balance"] for r in b["rows"]] == [5000, 1500, -1500, -2500, -3500]
+        # a money-market sweep in a brokerage account counts as cash; a 401(k)'s doesn't
+        from sqlalchemy import text
+
+        from pf.db import make_engine
+        from pf.ledger.core import ensure_account
+
+        with make_engine().begin() as conn:
+            for name, cls, qty in [
+                ("Assets:Broker:Brokerage", "brokerage", "1500"),
+                ("Assets:Broker:401k", "retirement", "9999"),
+            ]:
+                a = ensure_account(conn, name, currency="USD", asset_class=cls)
+                for d, q in [(first, qty), ("2000-01-01", "777")]:
+                    conn.execute(
+                        text("INSERT INTO holding_snapshots(account_id, as_of) VALUES (:a, :d)"),
+                        {"a": a, "d": d},
+                    )
+                    for sym, n, cash in [("SPAXX", q, 1), ("VOO", "3", 0)]:
+                        conn.execute(
+                            text(
+                                "INSERT INTO holdings(account_id, as_of, symbol, quantity, price,"
+                                " currency, cash_equivalent) VALUES (:a, :d, :s, :q, '1', 'USD', :c)"
+                            ),
+                            {"a": a, "d": d, "s": sym, "q": n, "c": cash},
+                        )
+        b = c.post("/api/sim/bridge", json={"scenario": sc, "months": 5}).json()
+        assert b["brokerage_cash"] == 1500 and b["cash"] == 11500 and b["start"] == 9500
+        assert [r["balance"] for r in b["rows"]] == [6500, 3000, 0, -1000, -2000]
+        assert b["short_month"] == month(3)
         assert b["rows"][1]["labels"] == ["school", "deposit"]
-        assert b["short_month"] == month(2) and b["low_month"] == month(4)
+        assert b["low_month"] == month(4)
         bad = {**sc, "phases": [{"start": "2027-13", "end": month(1)}]}
         assert c.post("/api/sim/bridge", json={"scenario": bad}).status_code == 400
         # the same phases run through the Monte Carlo too

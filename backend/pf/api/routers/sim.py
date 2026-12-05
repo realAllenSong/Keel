@@ -164,9 +164,10 @@ class BridgeOut(BaseModel):
 
     as_of: str
     start: float  # USD cash minus card balances today
-    cash: float
+    cash: float  # bank cash plus brokerage_cash
     cards: float
     other: dict[str, float]  # cash in other currencies, native units (not counted)
+    brokerage_cash: float = 0  # money-market sweep (e.g. SPAXX) in brokerage accounts, counted
     rows: list[BridgeMonth]
     low: float
     low_month: str
@@ -530,6 +531,24 @@ def _usd_cash(conn: Connection, date: str) -> tuple[float, float, dict[str, floa
     return cash / 100, max(0, cards) / 100, {k: v / 100 for k, v in other.items() if v}
 
 
+def _brokerage_cash(conn: Connection, date: str) -> float:
+    """US-dollar money-market and sweep positions (the broker's cash equivalents, e.g. SPAXX) in
+    taxable brokerage accounts, from each account's newest report on or before `date`. They are
+    cash you can move to the bank in days, so the bridge counts them; retirement accounts don't."""
+    rows = conn.execute(
+        text(
+            """
+            SELECT h.quantity, h.price FROM holdings h JOIN accounts a ON a.id = h.account_id
+            WHERE a.asset_class = 'brokerage' AND h.cash_equivalent = 1 AND h.currency = 'USD'
+              AND h.as_of = (SELECT MAX(s.as_of) FROM holding_snapshots s
+                             WHERE s.account_id = h.account_id AND s.as_of <= :d)
+            """
+        ),
+        {"d": date},
+    )
+    return float(sum(float(r.quantity) * float(r.price or 1) for r in rows))
+
+
 def _month_label(today: dt.date, k: int) -> str:
     y, m = divmod(today.year * 12 + today.month - 1 + k, 12)
     return f"{y:04d}-{m + 1:02d}"
@@ -539,6 +558,8 @@ def _month_label(today: dt.date, k: int) -> str:
 def bridge(body: BridgeIn, conn: Conn) -> BridgeOut:
     today = dt.date.today()
     cash, cards, other = _usd_cash(conn, today.isoformat())
+    sweep = _brokerage_cash(conn, today.isoformat())
+    cash += sweep
     sc = body.scenario.to_engine(today)
     flows = cash_bridge(sc, body.months)
     names: dict[int, list[str]] = {}
@@ -575,6 +596,7 @@ def bridge(body: BridgeIn, conn: Conn) -> BridgeOut:
         cash=round(cash, 2),
         cards=round(cards, 2),
         other=other,
+        brokerage_cash=round(sweep, 2),
         rows=rows,
         low=low.balance,
         low_month=low.month,
